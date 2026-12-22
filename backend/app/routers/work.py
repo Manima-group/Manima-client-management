@@ -10,7 +10,7 @@ from .. import models as m
 from ..auth import current_user, hash_password, owner_only
 from ..db import get_db
 from ..schemas import MeetingIn, MemberEntryIn, ProjectIn, TaskIn, TeamMemberIn
-from ..services import meeting_out, member_out, project_out
+from ..services import add_department, meeting_out, member_out, project_out
 from .common import apply, get_or_404
 
 router = APIRouter(prefix="/api", tags=["projects, team, meetings"], dependencies=[Depends(current_user)])
@@ -23,6 +23,14 @@ def list_projects(db: Session = Depends(get_db)):
     return [project_out(p) for p in db.scalars(select(m.Project).order_by(m.Project.created_at.desc())).all()]
 
 
+def _tag_projects(db: Session, p: m.Project) -> None:
+    if p.client_id:
+        c = db.get(m.Client, p.client_id)
+        if c is None:
+            raise HTTPException(422, "Client not found")
+        add_department(c, "projects")
+
+
 @router.post("/projects", status_code=201)
 def create_project(body: ProjectIn, db: Session = Depends(get_db)):
     data = body.model_dump(exclude_unset=True)
@@ -30,6 +38,7 @@ def create_project(body: ProjectIn, db: Session = Depends(get_db)):
         raise HTTPException(422, "Project name is required")
     p = m.Project(**data)
     db.add(p)
+    _tag_projects(db, p)
     db.commit()
     return project_out(p)
 
@@ -38,6 +47,7 @@ def create_project(body: ProjectIn, db: Session = Depends(get_db)):
 def update_project(pid: int, body: ProjectIn, db: Session = Depends(get_db)):
     p = get_or_404(db, m.Project, pid, "Project")
     apply(p, body.model_dump(exclude_unset=True))
+    _tag_projects(db, p)
     db.commit()
     return project_out(p)
 

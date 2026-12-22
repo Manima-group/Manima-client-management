@@ -7,8 +7,8 @@ from ..auth import current_user
 from ..db import get_db
 from ..schemas import ClientIn, LeadIn
 from ..services import (
-    client_out, invoice_out, invoice_totals, iso, lead_out, meeting_out, project_out, quotation_out,
-    training_out,
+    add_department, clean_departments, client_departments, client_out, ensure_training, find_client_by_name,
+    invoice_out, invoice_totals, iso, lead_out, meeting_out, project_out, quotation_out, training_out,
 )
 from .common import apply, get_or_404
 
@@ -27,6 +27,7 @@ def client_stats(db: Session, c: m.Client) -> dict:
             outstanding += t["balance"]
     projects = db.scalars(select(m.Project).where(m.Project.client_id == c.id)).all()
     return {
+        "departments": client_departments(db, c),
         "billed": round(billed, 2), "outstanding": round(outstanding, 2),
         "projects_count": len(projects),
         "active_projects": sum(1 for p in projects if p.status == "active"),
@@ -42,10 +43,17 @@ def list_clients(db: Session = Depends(get_db)):
 @router.post("/clients", status_code=201)
 def create_client(body: ClientIn, db: Session = Depends(get_db)):
     data = body.model_dump(exclude_unset=True)
-    if not (data.get("company") or "").strip():
+    data["company"] = (data.get("company") or "").strip()
+    if not data["company"]:
         raise HTTPException(422, "Company name is required")
+    if find_client_by_name(db, data["company"]):
+        raise HTTPException(409, f"{data['company']} is already a client")
+    data["departments"] = clean_departments(data.get("departments", ["projects"]))
     c = m.Client(**data)
     db.add(c)
+    db.flush()
+    for dept in c.departments:
+        ensure_training(db, c, dept)
     db.commit()
     return client_out(c, client_stats(db, c))
 
@@ -89,7 +97,19 @@ def get_client(client_id: int, db: Session = Depends(get_db)):
 @router.put("/clients/{client_id}")
 def update_client(client_id: int, body: ClientIn, db: Session = Depends(get_db)):
     c = get_or_404(db, m.Client, client_id, "Client")
-    apply(c, body.model_dump(exclude_unset=True))
+    data = body.model_dump(exclude_unset=True)
+    if "company" in data:
+        data["company"] = (data["company"] or "").strip()
+        if not data["company"]:
+            raise HTTPException(422, "Company name is required")
+        other = find_client_by_name(db, data["company"])
+        if other is not None and other.id != c.id:
+            raise HTTPException(409, f"{data['company']} is already a client")
+    if "departments" in data:
+        data["departments"] = clean_departments(data["departments"])
+    apply(c, data)
+    for dept in c.departments or []:
+        ensure_training(db, c, dept)
     db.commit()
     return client_out(c, client_stats(db, c))
 
@@ -145,11 +165,15 @@ def convert_lead(lead_id: int, db: Session = Depends(get_db)):
     lead = get_or_404(db, m.Lead, lead_id, "Lead")
     client = db.get(m.Client, lead.client_id) if lead.client_id else None
     if client is None:
-        client = db.scalars(select(m.Client).where(m.Client.company == lead.company)).first()
+        client = find_client_by_name(db, lead.company)
     if client is None:
-        client = m.Client(company=lead.company, contact_name=lead.contact_name, email=lead.email, phone=lead.phone)
+        client = m.Client(company=lead.company.strip(), contact_name=lead.contact_name, email=lead.email,
+                          phone=lead.phone, departments=[])
         db.add(client)
         db.flush()
+    dept = lead.kind if lead.kind in ("college", "corporate") else "projects"
+    add_department(client, dept)
+    ensure_training(db, client, dept)
     lead.client_id = client.id
     lead.stage = "won"
     db.commit()

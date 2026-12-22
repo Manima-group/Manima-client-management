@@ -9,9 +9,12 @@ export type CompanySettings = {
   invoice_due_days: number; default_terms: Term[];
 };
 
+export type Department = "projects" | "college" | "corporate";
+
 export type Client = {
   id: number; company: string; contact_name: string; email: string; phone: string; website: string;
   industry: string; city: string; gstin: string; notes: string; portal_enabled: boolean; portal_token: string;
+  departments: Department[];
   billed?: number; outstanding?: number; projects_count?: number; active_projects?: number;
 };
 

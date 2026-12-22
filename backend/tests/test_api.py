@@ -136,3 +136,36 @@ def test_dashboard_earnings_filter(client):
     assert all_time["top_clients"] and shares <= 101
     empty = client.get(f"/api/dashboard?start={today + timedelta(days=400)}&end={today + timedelta(days=401)}").json()
     assert empty["kpis"]["collected"] == 0 and empty["top_clients"] == []
+
+
+def test_client_departments_link_everywhere(client):
+    # a client created once shows up in the Training section, ready to quote
+    c = client.post("/api/clients", json={"company": "Skyline Aircon", "departments": ["projects", "corporate"]})
+    assert c.status_code == 201, c.text
+    c = c.json()
+    assert c["departments"] == ["projects", "corporate"]
+    trainings = [t for t in client.get("/api/trainings").json() if t["client_id"] == c["id"]]
+    assert len(trainings) == 1 and trainings[0]["kind"] == "corporate" and trainings[0]["status"] == "proposal"
+    # same name again (any case) is refused instead of making a duplicate
+    assert client.post("/api/clients", json={"company": "skyline aircon"}).status_code == 409
+
+    # adding college later adds a college entry too, without duplicating the corporate one
+    client.put(f"/api/clients/{c['id']}", json={"departments": ["projects", "corporate", "college"]})
+    kinds = sorted(t["kind"] for t in client.get("/api/trainings").json() if t["client_id"] == c["id"])
+    assert kinds == ["college", "corporate"]
+
+    # a training typed with a new name becomes a client with the right department
+    t = client.post("/api/trainings", json={"kind": "college", "name": "Lakeview Degree College", "days": 5}).json()
+    assert t["client_id"]
+    new_client = client.get(f"/api/clients/{t['client_id']}").json()
+    assert new_client["company"] == "Lakeview Degree College" and "college" in new_client["departments"]
+
+    # picking an existing client for a training fills the name from the client
+    t2 = client.post("/api/trainings", json={"kind": "corporate", "client_id": c["id"], "days": 1}).json()
+    assert t2["name"] == "Skyline Aircon" and t2["client_id"] == c["id"]
+
+    # a project for the client tags it as projects
+    bare = client.post("/api/clients", json={"company": "Lotus Realty", "departments": []}).json()
+    assert bare["departments"] == []
+    client.post("/api/projects", json={"name": "Sales bot", "client_id": bare["id"]})
+    assert client.get(f"/api/clients/{bare['id']}").json()["departments"] == ["projects"]

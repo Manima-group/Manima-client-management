@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { Empty, Field, Icon, Loading, Modal, PageHead, Pill, useAction, useLoad, useToast } from "../components/ui";
-import { initials, inr, shortDate } from "../format";
-import type { Client, ClientDetail } from "../types";
+import { DEPARTMENTS, initials, inr, shortDate } from "../format";
+import type { Client, ClientDetail, Department } from "../types";
 
 export default function Clients() {
   const { id } = useParams();
@@ -20,7 +20,7 @@ export default function Clients() {
   return (
     <>
       <PageHead title="Clients" sub="One profile per client with their full history.">
-        <button className="btn" onClick={() => setEdit({ company: "" })}>+ New client</button>
+        <button className="btn" onClick={() => setEdit({ company: "", departments: ["projects"] })}>+ New client</button>
       </PageHead>
       <div className="split">
         <div className="left card" style={{ padding: 8 }}>
@@ -35,6 +35,7 @@ export default function Clients() {
               <span style={{ flex: 1, minWidth: 0 }}>
                 <b style={{ display: "block" }}>{c.company}</b>
                 <span className="small muted">{[c.industry, c.city].filter(Boolean).join(" · ") || c.contact_name}</span>
+                {(c.departments || []).length > 0 && <span className="small muted" style={{ display: "block" }}>{c.departments.map((d) => DEPARTMENTS.find((x) => x.key === d)?.label).join(" · ")}</span>}
               </span>
               <span className="small strong">{inr(c.billed)}</span>
             </button>
@@ -82,12 +83,21 @@ function ClientPanel({ id, onEdit, onChanged }: { id: number; onEdit: (c: Client
           <h2 style={{ margin: 0, fontSize: 22 }}>{c.company}</h2>
           <div className="small muted" style={{ marginTop: 4 }}>{[c.contact_name, c.email, c.phone].filter(Boolean).join(" · ")}</div>
           {c.website && <div className="small muted">{c.website}</div>}
+          <div className="row" style={{ marginTop: 8, gap: 6 }}>
+            {(c.departments || []).map((d) => <span key={d} className="chip">{DEPARTMENTS.find((x) => x.key === d)?.label}</span>)}
+          </div>
         </div>
         <div className="row">
           <button className="btn ghost sm" onClick={() => onEdit(c)}>Edit</button>
           <Link className="btn ghost sm" to={`/invoices?new=1&client=${c.id}`}>New invoice</Link>
           <Link className="btn sm" to={`/quotations/new?client=${c.id}`}>New quotation</Link>
         </div>
+      </div>
+      <div className="row">
+        <span className="small strong muted">Start work for {c.company}:</span>
+        <Link className="btn ghost sm" to={`/projects?new=1&client=${c.id}`}>+ Project</Link>
+        <Link className="btn ghost sm" to={`/training?new=college&client=${c.id}`}>+ College training</Link>
+        <Link className="btn ghost sm" to={`/training?new=corporate&client=${c.id}`}>+ Corporate training</Link>
       </div>
       <div className="mini-stats">
         <div><span>Projects</span><b>{c.projects_count}</b></div>
@@ -147,6 +157,8 @@ export function ClientModal({ client, onClose, onSaved }: { client: Partial<Clie
   const [f, setF] = useState<Partial<Client>>(client);
   const { run, busy } = useAction();
   const set = (k: keyof Client) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const depts = (f.departments || []) as Department[];
+  const toggle = (d: Department, on: boolean) => setF({ ...f, departments: on ? [...depts, d] : depts.filter((x) => x !== d) });
   const save = async () => {
     const out = await run(() => (client.id ? api.put<Client>(`/clients/${client.id}`, f) : api.post<Client>("/clients", f)), "Client saved");
     if (out) onSaved(out);
@@ -164,6 +176,15 @@ export function ClientModal({ client, onClose, onSaved }: { client: Partial<Clie
         <Field label="City"><input value={f.city || ""} onChange={set("city")} /></Field>
         <Field label="Client GSTIN"><input value={f.gstin || ""} onChange={set("gstin")} /></Field>
         <Field label="Notes" wide><textarea rows={3} value={f.notes || ""} onChange={set("notes")} /></Field>
+      </div>
+      <div className="stack" style={{ gap: 6 }}>
+        <span className="small strong muted">Departments — where this client should appear</span>
+        <div className="dept-chips">
+          {DEPARTMENTS.map((d) => (
+            <label key={d.key} className="check"><input type="checkbox" checked={depts.includes(d.key)} onChange={(e) => toggle(d.key, e.target.checked)} />{d.label}</label>
+          ))}
+        </div>
+        <span className="small muted">Ticking a training department adds {f.company || "the client"} to the Training section, ready to quote.</span>
       </div>
       <label className="check"><input type="checkbox" checked={f.portal_enabled ?? true} onChange={(e) => setF({ ...f, portal_enabled: e.target.checked })} />Client portal on</label>
     </Modal>

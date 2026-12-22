@@ -8,7 +8,10 @@ from .. import models as m
 from ..auth import current_user
 from ..db import get_db
 from ..schemas import PaymentIn, SessionIn, TrainingIn
-from ..services import get_settings, invoice_out, next_invoice_number, sync_sessions, training_out
+from ..services import (
+    add_department, find_or_create_client, get_settings, invoice_out, next_invoice_number, sync_sessions,
+    training_out,
+)
 from .common import apply, get_or_404
 
 router = APIRouter(prefix="/api/trainings", tags=["training"], dependencies=[Depends(current_user)])
@@ -35,6 +38,21 @@ def _apply_topics(t: m.Training, topics: list[str] | None) -> None:
             s.topic = topics[s.day_no - 1]
 
 
+def _link_client(db: Session, t: m.Training) -> None:
+    """Every training belongs to a client, so it shows up in Clients and in the quotation editor."""
+    c = db.get(m.Client, t.client_id) if t.client_id else None
+    if c is None:
+        c = find_or_create_client(db, t.name, contact_name=t.contact_name, email=t.contact_email,
+                                  phone=t.contact_phone, city=t.area,
+                                  industry="Education" if t.kind == "college" else "")
+    t.client_id = c.id
+    t.name = t.name or c.company
+    t.contact_name = t.contact_name or c.contact_name
+    t.contact_phone = t.contact_phone or c.phone
+    t.contact_email = t.contact_email or c.email
+    add_department(c, t.kind)
+
+
 def _refresh_status(t: m.Training) -> None:
     done = sum(1 for s in t.sessions if s.done)
     if t.status in ("cancelled", "proposal"):
@@ -58,6 +76,11 @@ def list_trainings(kind: str | None = None, db: Session = Depends(get_db)):
 @router.post("", status_code=201)
 def create_training(body: TrainingIn, db: Session = Depends(get_db)):
     data = body.model_dump(exclude_unset=True)
+    if data.get("client_id") and not (data.get("name") or "").strip():
+        c = db.get(m.Client, data["client_id"])
+        if c is None:
+            raise HTTPException(422, "Client not found")
+        data["name"] = c.company
     if not (data.get("name") or "").strip():
         raise HTTPException(422, "College or company name is required")
     _validate(data)
@@ -68,6 +91,7 @@ def create_training(body: TrainingIn, db: Session = Depends(get_db)):
     sync_sessions(t)
     _apply_topics(t, topics)
     db.add(t)
+    _link_client(db, t)
     db.commit()
     return training_out(t, db)
 
@@ -83,10 +107,13 @@ def update_training(tid: int, body: TrainingIn, db: Session = Depends(get_db)):
     data = body.model_dump(exclude_unset=True)
     _validate(data)
     topics = data.pop("session_topics", None)
+    if "client_id" in data and data["client_id"] and db.get(m.Client, data["client_id"]) is None:
+        raise HTTPException(422, "Client not found")
     apply(t, data)
     sync_sessions(t)
     _apply_topics(t, topics)
     _refresh_status(t)
+    _link_client(db, t)
     db.commit()
     return training_out(t, db)
 
@@ -154,16 +181,8 @@ def raise_invoice(tid: int, db: Session = Depends(get_db)):
         raise HTTPException(422, "Confirm the tie-up before invoicing")
     if info["uninvoiced"] <= 0:
         raise HTTPException(422, "The full fee is already invoiced")
-    client = db.get(m.Client, t.client_id) if t.client_id else None
-    if client is None:
-        client = db.scalars(select(m.Client).where(m.Client.company == t.name)).first()
-    if client is None:
-        client = m.Client(company=t.name, contact_name=t.contact_name, email=t.contact_email,
-                          phone=t.contact_phone, city=t.area,
-                          industry="Education" if t.kind == "college" else "")
-        db.add(client)
-        db.flush()
-    t.client_id = client.id
+    _link_client(db, t)
+    client = db.get(m.Client, t.client_id)
     s = get_settings(db)
     unit = {"per_head": "Per student" if t.kind == "college" else "Per participant",
             "per_day": "Per day", "fixed": "Fixed"}[t.pricing_model]

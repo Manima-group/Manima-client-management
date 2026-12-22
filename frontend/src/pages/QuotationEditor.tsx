@@ -3,10 +3,11 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useApp } from "../App";
 import { QuotationDocument, quoteCalc } from "../components/Documents";
+import ClientSelect from "../components/ClientSelect";
 import FitPreview from "../components/FitPreview";
 import { Empty, Field, Icon, Loading, Pill, useAction, useLoad } from "../components/ui";
 import { inr } from "../format";
-import type { Client, Invoice, PaymentStage, Project, Quotation, QuotationItem, Term } from "../types";
+import type { Client, Department, Invoice, PaymentStage, Project, Quotation, QuotationItem, Term, Training } from "../types";
 
 const UNITS = ["Project", "Fixed", "Per day", "Per hour", "Per month", "Per year", "Per user", "Per student", "Per session", "Per page", "Per unit", "As Applicable"];
 const STATUSES = ["draft", "sent", "approved", "rejected", "invoiced"];
@@ -23,6 +24,17 @@ const PRESETS: Record<string, [string, number, string][]> = {
   ],
   "100% advance": [["Advance", 100, "Payable in full on approval of this quotation."]],
 };
+
+/** Project name and one line item from a training, so a training quotation starts ready. */
+function trainingQuote(t: Training): Partial<Quotation> {
+  const unit = t.pricing_model === "per_head" ? (t.kind === "college" ? "Per student" : "Per user") : t.pricing_model === "per_day" ? "Per day" : "Fixed";
+  const qty = t.pricing_model === "per_head" ? t.people : t.pricing_model === "per_day" ? t.days : 1;
+  const details = [`${t.days}-day ${t.kind === "college" ? "college" : "corporate"} training`, t.timing, t.topics.length ? `Covers ${t.topics.join(", ")}` : ""].filter(Boolean).join(" · ");
+  return {
+    project: t.programme || `${t.kind === "college" ? "College" : "Corporate"} training`,
+    items: [{ title: t.programme || "Training programme", description: details, unit, qty: qty || 1, rate: t.rate, quoted_on_selection: false }],
+  };
+}
 
 const n = (v: unknown) => { const x = parseFloat(String(v)); return isNaN(x) ? 0 : x; };
 
@@ -42,11 +54,18 @@ export default function QuotationEditor() {
       api.get<Quotation>(`/quotations/${id}`).then((d) => { setQ(d); setDirty(false); });
     } else {
       const clientId = params.get("client");
-      Promise.all([api.get<Quotation>("/quotations/blank"), clientId ? api.get<Client>(`/clients/${clientId}`) : Promise.resolve(null)])
-        .then(([blank, c]) => {
-          setQ(c ? { ...blank, client_id: c.id, to_company: c.company, to_name: c.contact_name, to_email: c.email, to_phone: c.phone, to_website: c.website } : blank);
-          setDirty(false);
-        });
+      const trainingId = params.get("training");
+      Promise.all([
+        api.get<Quotation>("/quotations/blank"),
+        clientId ? api.get<Client>(`/clients/${clientId}`).catch(() => null) : Promise.resolve(null),
+        trainingId ? api.get<Training>(`/trainings/${trainingId}`).catch(() => null) : Promise.resolve(null),
+      ]).then(([blank, c, t]) => {
+        let out: Quotation = blank;
+        if (c) out = { ...out, client_id: c.id, to_company: c.company, to_name: c.contact_name, to_email: c.email, to_phone: c.phone, to_website: c.website };
+        if (t) out = { ...out, ...trainingQuote(t), to_company: out.to_company || t.name, to_name: out.to_name || t.contact_name, to_email: out.to_email || t.contact_email, to_phone: out.to_phone || t.contact_phone };
+        setQ(out);
+        setDirty(false);
+      });
     }
   }, [id, params]);
 
@@ -66,8 +85,8 @@ export default function QuotationEditor() {
     patch({ items });
   };
 
-  const pickClient = (cid: string) => {
-    const c = clients?.find((x) => x.id === Number(cid));
+  const pickClient = (cid: number | null) => {
+    const c = clients?.find((x) => x.id === cid);
     if (!c) { patch({ client_id: null }); return; }
     patch({ client_id: c.id, to_company: c.company, to_name: c.contact_name, to_email: c.email, to_phone: c.phone, to_website: c.website });
   };
@@ -150,11 +169,9 @@ export default function QuotationEditor() {
 
           <section className="card stack" style={{ gap: 12 }}>
             <span className="section-title">Quotation to</span>
-            <Field label="Existing client (optional)">
-              <select value={q.client_id ?? ""} onChange={(e) => pickClient(e.target.value)}>
-                <option value="">— New / not saved yet —</option>
-                {clients?.map((c) => <option key={c.id} value={c.id}>{c.company}</option>)}
-              </select>
+            <Field label="Client (grouped by department)">
+              <ClientSelect clients={clients} value={q.client_id} onChange={pickClient} prefer={(params.get("dept") as Department) || undefined}
+                empty="— New client (type the details below) —" />
             </Field>
             <div className="form-grid">
               <Field label="Contact name"><input value={q.to_name} onChange={set("to_name")} /></Field>
@@ -226,7 +243,15 @@ export default function QuotationEditor() {
           </section>
 
           <section className="card stack" style={{ gap: 12 }}>
-            <div className="row"><span className="section-title" style={{ flex: 1 }}>Terms &amp; conditions</span><span className="small muted">{q.terms.filter((t) => t.included).length} included</span></div>
+            <div className="row"><span className="section-title" style={{ flex: 1 }}>Terms &amp; conditions</span><span className="small muted">{q.terms.filter((t) => t.included).length} of {q.terms.length} included</span></div>
+            {q.terms.length > 0 && (
+              <label className="check select-all">
+                <input type="checkbox" checked={q.terms.every((t) => t.included)}
+                  ref={(el) => { if (el) el.indeterminate = q.terms.some((t) => t.included) && !q.terms.every((t) => t.included); }}
+                  onChange={(e) => patch({ terms: q.terms.map((t) => ({ ...t, included: e.target.checked })) })} />
+                Select all terms, roles &amp; responsibilities
+              </label>
+            )}
             {q.terms.map((t, i) => (
               <div key={i} className="editor-block" style={{ background: t.included ? "#FBFBF8" : "#fff" }}>
                 <div className="row" style={{ flexWrap: "nowrap" }}>

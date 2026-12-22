@@ -48,7 +48,8 @@ export function QuotationDocument({ q, company }: { q: QuoteLike; company: Compa
   const clientName = q.to_company.trim() || "the client";
   const ClientName = q.to_company.trim() || "The client";
   const first = q.to_name.trim().split(" ")[0] || "";
-  const greetName = first ? first.charAt(0).toUpperCase() + first.slice(1) : "[Client name]";
+  // "Dear Anita Madam," — or just "Dear Sir," when there is no contact name yet
+  const greetName = first ? first.charAt(0).toUpperCase() + first.slice(1) : q.salutation ? "" : q.to_company.trim() ? `${q.to_company.trim()} team` : "[Client name]";
   const excl: string[] = [];
   if (c.hasTbd) excl.push("items quoted on selection");
   if (q.gst_mode === "excl") excl.push("taxes");
@@ -69,8 +70,8 @@ export function QuotationDocument({ q, company }: { q: QuoteLike; company: Compa
       <div className="parties">
         <div>
           <span className="to-label">Quotation To:</span>
-          <span style={{ fontWeight: 700 }} className={q.to_name ? "" : "ph"}>{q.to_name || "[Client name]"}</span>
-          <span className={q.to_company ? "" : "ph"}>{q.to_company || "[Company]"}</span>
+          {(q.to_name || !q.to_company) && <span style={{ fontWeight: 700 }} className={q.to_name ? "" : "ph"}>{q.to_name || "[Client name]"}</span>}
+          <span className={q.to_company ? "" : "ph"} style={q.to_name ? undefined : { fontWeight: 700 }}>{q.to_company || "[Company]"}</span>
           {q.to_email && <span className="grey">{q.to_email}</span>}
           {q.to_phone && <span className="grey">{q.to_phone}</span>}
           {q.to_website && <span className="grey">{q.to_website}</span>}
@@ -84,7 +85,7 @@ export function QuotationDocument({ q, company }: { q: QuoteLike; company: Compa
         </div>
       </div>
 
-      <p style={{ marginTop: 6 }}>Dear {greetName}{q.salutation ? ` ${q.salutation}` : ""},</p>
+      <p style={{ marginTop: 6 }}>Dear {[greetName, q.salutation].filter(Boolean).join(" ")},</p>
       <p>{fill(q.intro, clientName)}</p>
 
       <table>
