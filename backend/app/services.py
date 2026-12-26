@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import models as m
@@ -85,10 +85,75 @@ def settings_out(s: m.CompanySettings) -> dict:
 
 # ---------- clients & leads ----------
 
+DEPARTMENTS = ("projects", "college", "corporate")
+
+TRAINING_DEFAULTS = {
+    "college": dict(programme="Python + AI tools bootcamp", topics=["Python", "ChatGPT", "Claude"], days=7,
+                    timing="10:00 AM – 12:00 PM", people=60, pricing_model="per_head", rate=600),
+    "corporate": dict(programme="AI tools for teams", topics=["ChatGPT", "n8n"], days=2,
+                      timing="10:00 AM – 1:00 PM", people=20, pricing_model="per_day", rate=15000),
+}
+
+
+def clean_departments(values) -> list[str]:
+    out = []
+    for v in values or []:
+        if v in DEPARTMENTS and v not in out:
+            out.append(v)
+    return out
+
+
+def add_department(c: m.Client, dept: str) -> None:
+    if dept in DEPARTMENTS and dept not in (c.departments or []):
+        c.departments = [*(c.departments or []), dept]
+
+
+def client_departments(db: Session, c: m.Client) -> list[str]:
+    """Departments saved on the client, plus any implied by its trainings, projects and quotations."""
+    found = set(c.departments or [])
+    for kind in db.scalars(select(m.Training.kind).where(m.Training.client_id == c.id)).all():
+        found.add(kind)
+    if db.scalars(select(m.Project.id).where(m.Project.client_id == c.id)).first() is not None:
+        found.add("projects")
+    return [d for d in DEPARTMENTS if d in found]
+
+
+def find_client_by_name(db: Session, name: str) -> m.Client | None:
+    name = (name or "").strip()
+    if not name:
+        return None
+    return db.scalars(select(m.Client).where(func.lower(m.Client.company) == name.lower())).first()
+
+
+def find_or_create_client(db: Session, name: str, **details) -> m.Client:
+    c = find_client_by_name(db, name)
+    if c is None:
+        c = m.Client(company=name.strip(), departments=[], **{k: v or "" for k, v in details.items()})
+        db.add(c)
+        db.flush()
+    return c
+
+
+def ensure_training(db: Session, c: m.Client, kind: str) -> m.Training | None:
+    """Make the client show up in the Training section: add a proposal if it has none of this kind."""
+    if kind not in ("college", "corporate"):
+        return None
+    existing = db.scalars(select(m.Training).where(m.Training.client_id == c.id, m.Training.kind == kind)).first()
+    if existing is not None:
+        return existing
+    t = m.Training(kind=kind, name=c.company, area=c.city or "", contact_name=c.contact_name or "",
+                   contact_phone=c.phone or "", contact_email=c.email or "", status="proposal", client_id=c.id,
+                   **{k: (list(v) if isinstance(v, list) else v) for k, v in TRAINING_DEFAULTS[kind].items()})
+    sync_sessions(t)
+    db.add(t)
+    return t
+
+
 def client_out(c: m.Client, stats: dict | None = None) -> dict:
     out = {
         "id": c.id, "company": c.company, "contact_name": c.contact_name, "email": c.email, "phone": c.phone,
         "website": c.website, "industry": c.industry, "city": c.city, "gstin": c.gstin, "notes": c.notes,
+        "departments": clean_departments(c.departments),
         "portal_enabled": c.portal_enabled, "portal_token": c.portal_token, "created_at": iso(c.created_at),
     }
     if stats is not None:

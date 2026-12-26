@@ -165,6 +165,9 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .field input:focus, .field select:focus, .field textarea:focus, .input:focus { outline: 2px solid var(--yellow); outline-offset: 0; border-color: var(--yellow-strong); }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink); font-weight: 500; min-height: 36px; cursor: pointer; }
 .check input { width: 18px; height: 18px; accent-color: var(--orange-deep); }
+.check.select-all { background: var(--yellow-soft, #FDF3D3); border-radius: 10px; padding: 6px 12px; font-weight: 700; }
+.dept-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.dept-chips .check { border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
 .editor-block { border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: #FBFBF8; }
 .section-title { font-size: 16px; font-weight: 700; }
@@ -235,8 +238,16 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   .print-only { display: block; }
   .doc { box-shadow: none; width: auto; min-width: 0; padding: 0; }
   .doc-wrap { overflow: visible; }
-  .doc .page-break { border-top: 0; break-before: page; }
+  /* Terms follow on straight after the payment schedule instead of always starting a new page,
+     and a heading always stays with what comes after it. */
+  .doc .page-break { border-top: 0; }
+  .doc h2 { break-after: avoid; }
+  .doc .keep { break-inside: avoid; }
   .doc tr { break-inside: avoid; }
+  .doc .sig, .doc .page-break > div:last-of-type { break-inside: avoid; }
+  /* Hide anything a browser extension adds to the page (chat bubbles, grammar buttons) so it never
+     covers the document in the PDF. */
+  body > :not(#root) { display: none !important; }
 }
 
 /* ---------- responsive ---------- */

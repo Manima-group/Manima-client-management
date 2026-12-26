@@ -64,6 +64,8 @@ class Client(Base):
     city: Mapped[str] = mapped_column(String(80), default="")
     gstin: Mapped[str] = mapped_column(String(30), default="")
     notes: Mapped[str] = mapped_column(Text, default="")
+    # which parts of the business work with this client: projects | college | corporate
+    departments: Mapped[Optional[list]] = mapped_column(JSON, default=list, nullable=True)
     portal_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     portal_token: Mapped[str] = mapped_column(String(64), default=new_token, unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

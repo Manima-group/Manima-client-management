@@ -43,12 +43,23 @@ function FromBlock({ company }: { company: Company }) {
   );
 }
 
+const DEFAULT_TAX_TEXT = "Prices are exclusive of applicable taxes. GST or other applicable taxes, if any, will be charged additionally at actuals.";
+
+/** The default "Taxes" term says GST is extra, which contradicts a quotation that already adds GST. */
+function taxText(t: { title: string; text: string }, q: { gst_mode: string; gst_rate: number }) {
+  if (t.title.trim().toLowerCase() !== "taxes" || t.text.trim() !== DEFAULT_TAX_TEXT) return t.text;
+  if (q.gst_mode === "add") return `GST @ ${num(q.gst_rate)}% is included in the total above. Any other taxes that apply will be charged at actuals.`;
+  if (q.gst_mode === "none") return "No GST is charged on this quotation. Any taxes that apply later will be charged at actuals.";
+  return t.text;
+}
+
 export function QuotationDocument({ q, company }: { q: QuoteLike; company: Company }) {
   const c = quoteCalc(q);
   const clientName = q.to_company.trim() || "the client";
   const ClientName = q.to_company.trim() || "The client";
   const first = q.to_name.trim().split(" ")[0] || "";
-  const greetName = first ? first.charAt(0).toUpperCase() + first.slice(1) : "[Client name]";
+  // "Dear Anita Madam," — or just "Dear Sir," when there is no contact name yet
+  const greetName = first ? first.charAt(0).toUpperCase() + first.slice(1) : q.salutation ? "" : q.to_company.trim() ? `${q.to_company.trim()} team` : "[Client name]";
   const excl: string[] = [];
   if (c.hasTbd) excl.push("items quoted on selection");
   if (q.gst_mode === "excl") excl.push("taxes");
@@ -69,8 +80,8 @@ export function QuotationDocument({ q, company }: { q: QuoteLike; company: Compa
       <div className="parties">
         <div>
           <span className="to-label">Quotation To:</span>
-          <span style={{ fontWeight: 700 }} className={q.to_name ? "" : "ph"}>{q.to_name || "[Client name]"}</span>
-          <span className={q.to_company ? "" : "ph"}>{q.to_company || "[Company]"}</span>
+          {(q.to_name || !q.to_company) && <span style={{ fontWeight: 700 }} className={q.to_name ? "" : "ph"}>{q.to_name || "[Client name]"}</span>}
+          <span className={q.to_company ? "" : "ph"} style={q.to_name ? undefined : { fontWeight: 700 }}>{q.to_company || "[Company]"}</span>
           {q.to_email && <span className="grey">{q.to_email}</span>}
           {q.to_phone && <span className="grey">{q.to_phone}</span>}
           {q.to_website && <span className="grey">{q.to_website}</span>}
@@ -84,7 +95,7 @@ export function QuotationDocument({ q, company }: { q: QuoteLike; company: Compa
         </div>
       </div>
 
-      <p style={{ marginTop: 6 }}>Dear {greetName}{q.salutation ? ` ${q.salutation}` : ""},</p>
+      <p style={{ marginTop: 6 }}>Dear {[greetName, q.salutation].filter(Boolean).join(" ")},</p>
       <p>{fill(q.intro, clientName)}</p>
 
       <table>
@@ -121,7 +132,8 @@ export function QuotationDocument({ q, company }: { q: QuoteLike; company: Compa
 
       {q.stages.length > 0 && (
         <>
-          <h2>Payment Schedule{q.project ? ` (${q.project})` : ""} — {rs(c.total)}</h2>
+          <div className="keep">
+          <h2>Payment Schedule — {rs(c.total)}</h2>
           <table>
             <thead><tr><th style={{ width: 54, textAlign: "center" }}>Stage</th><th>Milestone</th><th style={{ width: 70, textAlign: "center" }}>Share</th><th style={{ width: 150, textAlign: "right" }}>Amount</th></tr></thead>
             <tbody>
@@ -136,6 +148,7 @@ export function QuotationDocument({ q, company }: { q: QuoteLike; company: Compa
               <tr className="total"><td colSpan={2} style={{ textAlign: "right" }}>Total</td><td style={{ textAlign: "center" }}>{c.shareTotal}%</td><td style={{ textAlign: "right" }}>{rs((c.total * c.shareTotal) / 100)}</td></tr>
             </tbody>
           </table>
+          </div>
           {noteText && <p className="note" style={{ marginTop: 0 }}>{noteText.charAt(0).toUpperCase() + noteText.slice(1)} are billed separately at actuals.</p>}
         </>
       )}
@@ -144,7 +157,7 @@ export function QuotationDocument({ q, company }: { q: QuoteLike; company: Compa
         <h2 style={{ margin: 0 }}>Terms &amp; Conditions</h2>
         <ul>
           {q.terms.filter((t) => t.included).map((t, i) => (
-            <li key={i}><strong>{t.title}:</strong> {t.auto ? payText : fill(t.text, ClientName)}</li>
+            <li key={i}><strong>{t.title}:</strong> {t.auto ? payText : fill(taxText(t, q), ClientName)}</li>
           ))}
         </ul>
         <p style={{ marginTop: 8 }}>{fill(q.closing, clientName)}</p>

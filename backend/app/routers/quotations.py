@@ -9,7 +9,7 @@ from ..auth import current_user
 from ..db import get_db
 from ..schemas import QuotationIn
 from ..services import (
-    DEFAULT_CLOSING, DEFAULT_INTRO, get_settings, invoice_out, next_invoice_number, next_quotation_number,
+    DEFAULT_CLOSING, DEFAULT_INTRO, add_department, find_or_create_client, get_settings, invoice_out, next_invoice_number, next_quotation_number,
     project_out, quotation_out, quotation_totals,
 )
 from .common import apply, get_or_404
@@ -50,11 +50,8 @@ def _ensure_client(db: Session, q: m.Quotation) -> m.Client:
     name = (q.to_company or q.to_name or "").strip()
     if not name:
         raise HTTPException(422, "Add the client's company or name first")
-    c = db.scalars(select(m.Client).where(m.Client.company == name)).first()
-    if c is None:
-        c = m.Client(company=name, contact_name=q.to_name, email=q.to_email, phone=q.to_phone, website=q.to_website)
-        db.add(c)
-        db.flush()
+    c = find_or_create_client(db, name, contact_name=q.to_name, email=q.to_email, phone=q.to_phone,
+                              website=q.to_website)
     q.client_id = c.id
     return c
 
@@ -184,6 +181,7 @@ def create_project(qid: int, db: Session = Depends(get_db)):
     q = get_or_404(db, m.Quotation, qid, "Quotation")
     client = _ensure_client(db, q)
     p = m.Project(name=q.project or f"Project for {client.company}", client_id=client.id, quotation_id=q.id)
+    add_department(client, "projects")
     p.tasks = [m.Task(position=i, title=it.title or f"Item {i + 1}") for i, it in enumerate(q.items)
                if not it.quoted_on_selection]
     if q.status in ("draft", "sent"):

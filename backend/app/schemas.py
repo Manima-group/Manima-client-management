@@ -46,6 +46,7 @@ class ClientIn(BaseModel):
     city: Optional[str] = None
     gstin: Optional[str] = None
     notes: Optional[str] = None
+    departments: Optional[list[str]] = None
     portal_enabled: Optional[bool] = None
 
 

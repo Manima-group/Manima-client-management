@@ -98,3 +98,9 @@ export function label(status: string): string {
 export function fill(text: string, client: string): string {
   return (text || "").split("{client}").join(client);
 }
+
+export const DEPARTMENTS: { key: "projects" | "college" | "corporate"; label: string }[] = [
+  { key: "projects", label: "Projects & services" },
+  { key: "college", label: "College training" },
+  { key: "corporate", label: "Corporate training" },
+];

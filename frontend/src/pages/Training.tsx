@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import ClientSelect from "../components/ClientSelect";
 import { Empty, Field, Icon, Kpi, Loading, Modal, PageHead, Pill, Progress, useAction, useLoad } from "../components/ui";
 import { inr, label, shortDate, todayIso } from "../format";
-import type { Invoice, Training, TrainingSession } from "../types";
+import type { Client, Invoice, Training, TrainingSession } from "../types";
 
 const priceLabel = (t: Training) =>
   t.pricing_model === "per_head" ? `${inr(t.rate)} per ${t.kind === "college" ? "student" : "participant"}`
@@ -15,6 +16,17 @@ export default function TrainingPage() {
   const [tab, setTab] = useState<"college" | "corporate">("college");
   const [edit, setEdit] = useState<Partial<Training> | null>(null);
   const selectedParam = params.get("id") ? Number(params.get("id")) : null;
+
+  // "+ College training" / "+ Corporate training" from a client's page
+  useEffect(() => {
+    const kind = params.get("new");
+    if (kind === "college" || kind === "corporate") {
+      const client = Number(params.get("client")) || null;
+      setTab(kind);
+      setEdit({ ...blank(kind), client_id: client });
+      setParams({}, { replace: true });
+    }
+  }, [params, setParams]);
 
   useEffect(() => {
     if (data && selectedParam) {
@@ -149,6 +161,7 @@ function TrainingPanel({ id, onChange, onEdit, onDeleted }: { id: number; onChan
         {live && t.balance > 0 && <button className="btn ghost" disabled={busy} onClick={() => setPaying(true)}>Record payment</button>}
         {live && t.uninvoiced > 0 && <button className="btn ghost" disabled={busy} onClick={invoice}>Raise GST invoice</button>}
         {t.invoiced > 0 && t.uninvoiced <= 0 && <span className="pill yellow">Invoiced</span>}
+        <button className="btn ghost" onClick={() => nav(`/quotations/new?training=${t.id}&dept=${t.kind}${t.client_id ? `&client=${t.client_id}` : ""}`)}>Create quotation</button>
       </div>
 
       <div className="stack" style={{ gap: 0 }}>
@@ -214,6 +227,8 @@ function PaymentModal({ t, onClose, onSaved }: { t: Training; onClose: () => voi
 }
 
 function TrainingModal({ t, onClose, onSaved }: { t: Partial<Training>; onClose: () => void; onSaved: (t: Training) => void }) {
+  const { data: clients } = useLoad(() => api.get<Client[]>("/clients"));
+  const [clientId, setClientId] = useState<number | null>(t.client_id ?? null);
   const [f, setF] = useState({
     kind: t.kind || "college", name: t.name || "", area: t.area || "", contact_name: t.contact_name || "",
     contact_phone: t.contact_phone || "", contact_email: t.contact_email || "", programme: t.programme || "",
@@ -224,10 +239,20 @@ function TrainingModal({ t, onClose, onSaved }: { t: Partial<Training>; onClose:
   });
   const { run, busy } = useAction();
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const pickClient = (id: number | null, list = clients) => {
+    setClientId(id);
+    const c = list?.find((x) => x.id === id);
+    if (c) setF((prev) => ({ ...prev, name: c.company, contact_name: c.contact_name || prev.contact_name, contact_phone: c.phone || prev.contact_phone, contact_email: c.email || prev.contact_email, area: prev.area || c.city }));
+  };
+  // opened from a client's page: fill in that client's details once the list arrives
+  useEffect(() => {
+    if (clients && !t.id && t.client_id) pickClient(t.client_id, clients);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clients]);
   const fee = f.pricing_model === "per_head" ? Number(f.rate) * Number(f.people) : f.pricing_model === "per_day" ? Number(f.rate) * Number(f.days) : Number(f.rate);
   const save = async () => {
     const body = {
-      ...f, topics: f.topics.split(",").map((x) => x.trim()).filter(Boolean), days: Math.max(1, Number(f.days) || 1),
+      ...f, client_id: clientId, topics: f.topics.split(",").map((x) => x.trim()).filter(Boolean), days: Math.max(1, Number(f.days) || 1),
       people: Number(f.people) || 0, rate: Number(f.rate) || 0, start_date: f.start_date || null,
       session_topics: f.session_topics ? f.session_topics.split("\n").map((x) => x.trim()) : undefined,
     };
@@ -238,6 +263,9 @@ function TrainingModal({ t, onClose, onSaved }: { t: Partial<Training>; onClose:
   return (
     <Modal wide title={t.id ? `Edit ${t.name}` : isCollege ? "New college tie-up" : "New corporate training"} onClose={onClose}
       footer={<><span className="strong" style={{ marginRight: "auto" }}>Fee {inr(fee)}</span><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn" disabled={busy || !f.name} onClick={save}>Save</button></>}>
+      <Field label="Client — pick an existing one, or leave empty and type a new name below">
+        <ClientSelect clients={clients} value={clientId} prefer={f.kind as "college" | "corporate"} empty="— New client —" onChange={(id) => pickClient(id)} />
+      </Field>
       <div className="form-grid">
         <Field label="Type"><select value={f.kind} onChange={set("kind")}><option value="college">College</option><option value="corporate">Corporate</option></select></Field>
         <Field label={isCollege ? "College name" : "Company name"}><input value={f.name} onChange={set("name")} /></Field>

@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import ClientSelect from "../components/ClientSelect";
 import { Empty, Field, Icon, Loading, Modal, PageHead, Pill, Progress, useAction, useLoad } from "../components/ui";
 import { shortDate } from "../format";
 import type { Client, Project, TeamMember } from "../types";
@@ -10,6 +11,14 @@ export default function Projects() {
   const { data: team } = useLoad(() => api.get<TeamMember[]>("/team"));
   const [edit, setEdit] = useState<Partial<Project> | null>(null);
   const [show, setShow] = useState("active");
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (params.get("new")) {
+      const client = Number(params.get("client")) || undefined;
+      setEdit({ name: "", status: "active", client_id: client });
+      setParams({}, { replace: true });
+    }
+  }, [params, setParams]);
   if (!data) return <Loading />;
   const list = data.filter((p) => show === "all" || p.status === show);
   const replace = (p: Project) => setData(data.map((x) => (x.id === p.id ? p : x)));
@@ -109,7 +118,7 @@ function ProjectModal({ project, onClose, onSaved }: { project: Partial<Project>
       footer={<>{project.id && <button className="btn danger" onClick={remove}>Delete</button>}<span className="spacer" /><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn" disabled={busy || !f.name} onClick={save}>Save project</button></>}>
       <div className="form-grid">
         <Field label="Project name" wide><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="Client"><select value={f.client_id} onChange={(e) => setF({ ...f, client_id: e.target.value })}><option value="">—</option>{clients?.map((c) => <option key={c.id} value={c.id}>{c.company}</option>)}</select></Field>
+        <Field label="Client"><ClientSelect clients={clients} value={f.client_id} prefer="projects" empty="— No client —" onChange={(id) => setF({ ...f, client_id: id ? String(id) : "" })} /></Field>
         <Field label="Due date"><input type="date" value={f.due_date} onChange={(e) => setF({ ...f, due_date: e.target.value })} /></Field>
         <Field label="Status"><select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="active">Active</option><option value="on_hold">On hold</option><option value="completed">Completed</option></select></Field>
         <Field label="Description" wide><textarea rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
