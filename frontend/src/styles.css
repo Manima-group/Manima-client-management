@@ -238,8 +238,16 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   .print-only { display: block; }
   .doc { box-shadow: none; width: auto; min-width: 0; padding: 0; }
   .doc-wrap { overflow: visible; }
-  .doc .page-break { border-top: 0; break-before: page; }
+  /* Terms follow on straight after the payment schedule instead of always starting a new page,
+     and a heading always stays with what comes after it. */
+  .doc .page-break { border-top: 0; }
+  .doc h2 { break-after: avoid; }
+  .doc .keep { break-inside: avoid; }
   .doc tr { break-inside: avoid; }
+  .doc .sig, .doc .page-break > div:last-of-type { break-inside: avoid; }
+  /* Hide anything a browser extension adds to the page (chat bubbles, grammar buttons) so it never
+     covers the document in the PDF. */
+  body > :not(#root) { display: none !important; }
 }
 
 /* ---------- responsive ---------- */
